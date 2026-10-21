@@ -1,0 +1,80 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import type { TranscriptState } from "../model";
+
+import { initialState } from "../reducer";
+import { selectBlocks } from "../selectors";
+import { frame, frames, replayAll, run } from "../testing";
+import { BlockList, TranscriptContext } from "./Blocks";
+
+function render(state: TranscriptState, live = false): string {
+  return renderToStaticMarkup(
+    <TranscriptContext value={{ artifacts: state.artifacts, live }}>
+      <BlockList blocks={selectBlocks(state)} />
+    </TranscriptContext>,
+  );
+}
+
+const count = (html: string, needle: string) => html.split(needle).length - 1;
+
+describe("transcript rendering", () => {
+  it("marks every rendered message, nested ones included", () => {
+    // A sub-agent mid-run: its scope arrives first, the delegating action is still running.
+    const state = run(
+      initialState(),
+      { mode: "turn", type: "stream-open" },
+      { text: "How did Q3 do?", type: "local-user" },
+      ...frames(
+        frame("protocol", { version: 2 }),
+        frame("final", { content: "Looking.", id: "t1", type: "thinking" }),
+        frame("final|aud", { content: "Overlap first.", id: "s-t1", type: "thinking" }),
+        frame("final|aud", { has_succeeded: true, icon: "", id: "s-act", title: "Compute overlap", type: "action" }),
+        frame("streaming", { icon: "", id: "act-agent", kind: "agent", scope_id: "aud", title: "Audience specialist", type: "action" }),
+      ),
+    );
+    const html = render(state, true);
+    // user, thinking, agent action, and inside it: thinking + action.
+    expect(count(html, 'data-qa="msg-v2"')).toBe(5);
+    expect(html).toContain('role="group"');
+    expect(html).toContain("Compute overlap");
+  });
+
+  it("renders a recorded thread without losing any root message", () => {
+    const state = replayAll("campaign-review.sse");
+    const html = render(state);
+    const rootMessages = (state.order[""] ?? []).filter((key) => state.items[key]?.type !== "turn-end");
+    // Settled sub-agents start folded, so only root messages are on screen.
+    expect(count(html, 'data-qa="msg-v2"')).toBe(rootMessages.length);
+  });
+
+  it("pads uneven table columns and degrades unknown artifacts in place", () => {
+    const state = run(
+      initialState(),
+      { mode: "turn", type: "stream-open" },
+      ...frames(
+        frame("protocol", { version: 2 }),
+        frame("final", {
+          artifacts: [
+            { columns: { channel: ["LinkedIn", "Google", "Meta"], roas: [3.1, 2.4] }, id: "tbl", type: "table" },
+            { id: "map", type: "heatmap" },
+          ],
+          has_succeeded: true,
+          icon: "",
+          id: "act",
+          title: "Build table",
+          type: "action",
+        }),
+        frame("final", { artifact_id: "tbl", type: "artifact" }),
+        frame("final", { artifact_id: "map", type: "artifact" }),
+        frame("final", { artifact_id: "missing", type: "artifact" }),
+      ),
+    );
+    const html = render(state);
+    expect(count(html, "<tr")).toBe(4);
+    expect(html).toContain("<td");
+    expect(html).toMatch(/Meta<\/td><td[^>]*><\/td>/);
+    expect(html).toContain("Unsupported artifact type <code>heatmap</code>");
+    expect(html).toContain("<code>missing</code> was referenced but never delivered");
+  });
+});

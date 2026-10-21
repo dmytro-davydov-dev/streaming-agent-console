@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 
 import type { StreamFrame } from "./api/types";
+import type { StreamMode } from "./transcript/model";
 
 import { cancelTurn, resumeThread, streamTurn } from "./api/client";
 import { Composer } from "./components/Composer";
@@ -19,6 +20,9 @@ import { Transcript } from "./transcript/Transcript";
 export type StreamSource = {
   /** Changes whenever a new stream should be opened. */
   key: string;
+  mode: StreamMode;
+  /** What the user sent; the turn endpoint does not echo it back. */
+  userText?: string;
   open: (signal: AbortSignal) => AsyncIterable<StreamFrame>;
 };
 
@@ -26,6 +30,8 @@ export function App() {
   const [threadId, setThreadId] = useState<string | null>(null);
   const [source, setSource] = useState<StreamSource | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
+  /** Narrow screens only: the thread list is a drawer. */
+  const [navOpen, setNavOpen] = useState(false);
   /** Set by the transcript so the composer's Stop button can reach the live stream. */
   const abortStream = useRef<(() => void) | null>(null);
   const sequence = useRef(0);
@@ -34,19 +40,25 @@ export function App() {
     sequence.current += 1;
     setThreadId(id);
     setIsStreaming(false);
-    setSource({ key: `resume:${id}:${sequence.current}`, open: (signal) => resumeThread(id, signal) });
+    setNavOpen(false);
+    setSource({ key: `resume:${id}:${sequence.current}`, mode: "resume", open: (signal) => resumeThread(id, signal) });
   }, []);
 
   const send = useCallback(
     (text: string) => {
-      if (!threadId) {
+      if (!threadId || isStreaming) {
         return;
       }
       sequence.current += 1;
       setIsStreaming(true);
-      setSource({ key: `turn:${threadId}:${sequence.current}`, open: (signal) => streamTurn(threadId, text, signal) });
+      setSource({
+        key: `turn:${threadId}:${sequence.current}`,
+        mode: "turn",
+        open: (signal) => streamTurn(threadId, text, signal),
+        userText: text,
+      });
     },
-    [threadId],
+    [threadId, isStreaming],
   );
 
   const stop = useCallback(() => {
@@ -63,7 +75,7 @@ export function App() {
       threadId && source ? (
         <Transcript
           key={threadId}
-          onClosed={() => setIsStreaming(false)}
+          onBusyChange={setIsStreaming}
           registerAbort={(abort) => {
             abortStream.current = abort;
           }}
@@ -78,13 +90,30 @@ export function App() {
 
   return (
     <div className="flex h-screen bg-neutral-50 text-neutral-900">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-neutral-200 bg-white">
+      {navOpen && (
+        <button aria-label="Close threads" className="fixed inset-0 z-10 bg-black/20 md:hidden" onClick={() => setNavOpen(false)} type="button" />
+      )}
+      <aside
+        className={`${navOpen ? "flex" : "hidden"} fixed inset-y-0 left-0 z-20 w-64 shrink-0 flex-col border-r border-neutral-200 bg-white md:static md:flex`}
+        id="threads"
+      >
         <header className="flex h-12 shrink-0 items-center border-b border-neutral-200 px-4 text-sm font-semibold">
           DOJO Assistant
         </header>
         <ThreadList onSelect={openThread} selectedId={threadId} />
       </aside>
       <main className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center border-b border-neutral-200 bg-white px-4 md:hidden">
+          <button
+            aria-controls="threads"
+            aria-expanded={navOpen}
+            className="rounded border border-neutral-300 px-2 py-1 text-xs font-medium"
+            onClick={() => setNavOpen(true)}
+            type="button"
+          >
+            Threads
+          </button>
+        </header>
         <div className="min-h-0 flex-1">{transcript}</div>
         <Composer disabled={!threadId} isStreaming={isStreaming} onSend={send} onStop={stop} />
       </main>
