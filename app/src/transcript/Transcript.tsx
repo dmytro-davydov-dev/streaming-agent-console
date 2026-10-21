@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
 
 import type { StreamSource } from "../App";
 import type { TranscriptState } from "./model";
@@ -6,6 +6,7 @@ import type { ConnectError, HistoryStatus } from "./useTranscript";
 
 import { selectBlocks } from "./selectors";
 import { useTranscript } from "./useTranscript";
+import { useTranscriptScroll } from "./useTranscriptScroll";
 import { BlockList, TranscriptContext } from "./views/Blocks";
 
 type Props = {
@@ -24,26 +25,46 @@ export function Transcript({ onBusyChange, onReconnect, registerStop, source, th
   const blocks = useMemo(() => selectBlocks(state), [state]);
   const busy = isBusy(state);
 
+  const { boxRef, contentRef, following, jumpToLatest } = useTranscriptScroll(busy);
+
   useEffect(() => onBusyChange(busy), [busy, onBusyChange]);
+
+  // Sending is asking to see the answer, wherever the reader had scrolled to.
+  useLayoutEffect(() => {
+    if (source.mode === "turn") {
+      jumpToLatest();
+    }
+  }, [source, jumpToLatest]);
 
   const context = useMemo(() => ({ artifacts: state.artifacts, live: busy }), [state.artifacts, busy]);
 
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 sm:px-6">
-        <HistoryBanner history={history} onRetry={retryHistory} />
-        <TranscriptContext value={context}>
-          <BlockList blocks={blocks} />
-        </TranscriptContext>
-        <StatusLine
-          blocksShown={blocks.length > 0}
-          cancelFailed={cancelFailed}
-          connectError={connectError}
-          history={history}
-          onReconnect={onReconnect}
-          state={state}
-        />
+    <div className="relative h-full">
+      <div className="h-full overflow-y-auto" ref={boxRef}>
+        <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 sm:px-6" ref={contentRef}>
+          <HistoryBanner history={history} onRetry={retryHistory} />
+          <TranscriptContext value={context}>
+            <BlockList blocks={blocks} />
+          </TranscriptContext>
+          <StatusLine
+            blocksShown={blocks.length > 0}
+            cancelFailed={cancelFailed}
+            connectError={connectError}
+            history={history}
+            onReconnect={onReconnect}
+            state={state}
+          />
+        </div>
       </div>
+      {!following && (
+        <button
+          className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 shadow-md hover:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-sky-500"
+          onClick={jumpToLatest}
+          type="button"
+        >
+          Jump to latest ↓
+        </button>
+      )}
     </div>
   );
 }
