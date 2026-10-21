@@ -1,0 +1,16 @@
+{
+  "name": "streaming-agent-console",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "postinstall": "npm --prefix app install && npm --prefix server install",
+    "dev": "npm --prefix app run dev",
+    "mock": "npm --prefix server start",
+    "test": "npm --prefix app test",
+    "typecheck": "npm --prefix app run typecheck",
+    "build": "npm --prefix app run build"
+  }
+}

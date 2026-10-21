@@ -24,7 +24,8 @@ export default defineConfig({
             proxyRes.on("error", drop);
           });
         },
-        target: "http://localhost:8787",
+        /** The mock service by default; `API_TARGET=http://host:port npm run dev` points the proxy elsewhere. */
+        target: process.env.API_TARGET ?? "http://localhost:8787",
       },
     },
   },
