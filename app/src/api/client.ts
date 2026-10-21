@@ -2,6 +2,16 @@ import type { MessagesPage, StreamFrame, ThreadsPage } from "./types";
 
 const BASE = "/api";
 
+/** A non-2xx response. Still an `Error` with the same message, so existing callers are unaffected. */
+export class HttpError extends Error {
+  constructor(
+    url: string,
+    readonly status: number,
+  ) {
+    super(`${url} failed: ${status}`);
+  }
+}
+
 export async function fetchThreads(cursor?: string): Promise<ThreadsPage> {
   const url = cursor ? `${BASE}/threads?cursor=${encodeURIComponent(cursor)}` : `${BASE}/threads`;
   return getJson(url);
@@ -39,7 +49,7 @@ export function resumeThread(threadId: string, signal: AbortSignal): AsyncIterab
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`${url} failed: ${response.status}`);
+    throw new HttpError(url, response.status);
   }
   return (await response.json()) as T;
 }
@@ -51,7 +61,7 @@ async function getJson<T>(url: string): Promise<T> {
 async function* streamRequest(url: string, init: RequestInit): AsyncGenerator<StreamFrame> {
   const response = await fetch(url, init);
   if (!response.ok || !response.body) {
-    throw new Error(`${url} failed: ${response.status}`);
+    throw new HttpError(url, response.status);
   }
 
   const reader = response.body.getReader();

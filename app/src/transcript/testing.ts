@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import type { StreamFrame } from "../api/types";
-import type { Item, TranscriptState } from "./model";
+import type { Item, StreamEndReason, TranscriptState } from "./model";
 import type { TranscriptAction } from "./reducer";
 import type { Block, GroupEntry } from "./selectors";
 
@@ -74,7 +74,7 @@ export function frames(...list: StreamFrame[]): TranscriptAction[] {
 export function playTurn(
   state: TranscriptState,
   list: StreamFrame[],
-  end: "complete" | "eof" | "dropped" = "complete",
+  end: "complete" | StreamEndReason = "complete",
 ): TranscriptState {
   const body = frames(frame("protocol", { version: 2 }), ...list);
   const tail: TranscriptAction[] =

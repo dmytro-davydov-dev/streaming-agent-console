@@ -3,7 +3,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import type { StreamFrame } from "./api/types";
 import type { StreamMode } from "./transcript/model";
 
-import { cancelTurn, resumeThread, streamTurn } from "./api/client";
+import { resumeThread, streamTurn } from "./api/client";
 import { Composer } from "./components/Composer";
 import { ThreadList } from "./components/ThreadList";
 import { Transcript } from "./transcript/Transcript";
@@ -28,29 +28,45 @@ export type StreamSource = {
 
 export function App() {
   const [threadId, setThreadId] = useState<string | null>(null);
+  /** Changes on every (re)open, so the transcript starts from fresh state. */
+  const [viewKey, setViewKey] = useState("");
   const [source, setSource] = useState<StreamSource | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   /** Narrow screens only: the thread list is a drawer. */
   const [navOpen, setNavOpen] = useState(false);
-  /** Set by the transcript so the composer's Stop button can reach the live stream. */
-  const abortStream = useRef<(() => void) | null>(null);
+  /** Set by the transcript so the composer's Stop button can cancel the live turn. */
+  const stopTurn = useRef<(() => void) | null>(null);
+  /**
+   * Mirrors `isStreaming` without waiting for a render, so two submits in the
+   * same tick cannot both start a turn (the service would answer the second with 409).
+   */
+  const busy = useRef(false);
   const sequence = useRef(0);
 
-  const openThread = useCallback((id: string) => {
-    sequence.current += 1;
-    setThreadId(id);
-    setIsStreaming(false);
-    setNavOpen(false);
-    setSource({ key: `resume:${id}:${sequence.current}`, mode: "resume", open: (signal) => resumeThread(id, signal) });
+  const setBusy = useCallback((value: boolean) => {
+    busy.current = value;
+    setIsStreaming(value);
   }, []);
+
+  const openThread = useCallback(
+    (id: string) => {
+      sequence.current += 1;
+      setThreadId(id);
+      setViewKey(`${id}:${sequence.current}`);
+      setBusy(false);
+      setNavOpen(false);
+      setSource({ key: `resume:${id}:${sequence.current}`, mode: "resume", open: (signal) => resumeThread(id, signal) });
+    },
+    [setBusy],
+  );
 
   const send = useCallback(
     (text: string) => {
-      if (!threadId || isStreaming) {
+      if (!threadId || busy.current) {
         return;
       }
       sequence.current += 1;
-      setIsStreaming(true);
+      setBusy(true);
       setSource({
         key: `turn:${threadId}:${sequence.current}`,
         mode: "turn",
@@ -58,26 +74,22 @@ export function App() {
         userText: text,
       });
     },
-    [threadId, isStreaming],
+    [threadId, setBusy],
   );
 
   const stop = useCallback(() => {
-    if (!threadId) {
-      return;
-    }
-    abortStream.current?.();
-    setIsStreaming(false);
-    void cancelTurn(threadId);
-  }, [threadId]);
+    stopTurn.current?.();
+  }, []);
 
   const transcript = useMemo(
     () =>
       threadId && source ? (
         <Transcript
-          key={threadId}
-          onBusyChange={setIsStreaming}
-          registerAbort={(abort) => {
-            abortStream.current = abort;
+          key={viewKey}
+          onBusyChange={setBusy}
+          onReconnect={() => openThread(threadId)}
+          registerStop={(stopCurrent) => {
+            stopTurn.current = stopCurrent;
           }}
           source={source}
           threadId={threadId}
@@ -85,7 +97,7 @@ export function App() {
       ) : (
         <EmptyState />
       ),
-    [threadId, source],
+    [threadId, viewKey, source, setBusy, openThread],
   );
 
   return (

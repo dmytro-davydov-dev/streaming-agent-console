@@ -259,13 +259,19 @@ describe("turn lifecycle", () => {
     expect(item(state, "job")).toMatchObject({ interrupted: true });
   });
 
-  it("calls an unexpected end interrupted, never complete", () => {
-    for (const end of ["eof", "dropped"] as const) {
+  it("calls an unexpected end interrupted, never complete, and never fails the running action", () => {
+    for (const end of ["eof", "dropped", "stalled"] as const) {
       const state = playTurn(initialState(), [frame("final", action("job", { has_succeeded: null }))], end);
       expect(state.phase).toBe("interrupted");
       expect(state.endReason).toBe(end);
-      expect(item(state, "job")).toMatchObject({ interrupted: true });
+      expect(item(state, "job")).toMatchObject({ action: { hasSucceeded: null }, interrupted: true });
     }
+  });
+
+  it("interrupts, not fails, an action still running when the user stops", () => {
+    const state = playTurn(initialState(), [frame("final", action("job", { has_succeeded: null }))], "stopped");
+    expect(state.phase).toBe("stopped");
+    expect(item(state, "job")).toMatchObject({ action: { hasSucceeded: null }, interrupted: true });
   });
 
   it("keeps everything received when the user stops", () => {

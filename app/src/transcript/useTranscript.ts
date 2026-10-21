@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import type { StreamSource } from "../App";
-import type { StreamEndReason } from "./model";
+import type { AbortReason } from "./stream";
 
-import { fetchMessages } from "../api/client";
+import { cancelTurn, fetchMessages, HttpError } from "../api/client";
 import { decodeFrame } from "./decode";
 import { initialState, reduce } from "./reducer";
+import { consumeStream } from "./stream";
 
 export type HistoryStatus =
   | { status: "idle" }
@@ -13,16 +14,25 @@ export type HistoryStatus =
   | { status: "failed"; message: string }
   | { status: "loaded"; cursor: string | null };
 
+/** A stream that broke before its first frame. `status` is the HTTP status when the service answered at all. */
+export type ConnectError = { status: number | null };
+
 /**
  * Feeds one thread's streams into the reducer. State outlives each stream —
  * a new turn adds to the transcript the resume built — and is dropped only
  * when the component remounts for another thread.
+ *
+ * Also the turn's controller: `registerStop` hands the composer a Stop that
+ * asks the service to cancel and closes the local reader. Unmounting or
+ * opening a new stream closes the old one too, but as `superseded` — that is
+ * navigation, not a Stop, so the turn is neither cancelled nor marked stopped.
  */
-export function useTranscript(source: StreamSource, threadId: string, registerAbort: (abort: () => void) => void) {
+export function useTranscript(source: StreamSource, threadId: string, registerStop: (stop: () => void) => void) {
   const [state, dispatch] = useReducer(reduce, undefined, initialState);
   const [history, setHistory] = useState<HistoryStatus>({ status: "idle" });
-  /** Set when a stream could not be opened at all, so there is nothing to call interrupted. */
-  const [connectError, setConnectError] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<ConnectError | null>(null);
+  /** Stop closed the stream locally, but the service may still be running the turn. */
+  const [cancelFailed, setCancelFailed] = useState(false);
   const historyRequested = useRef(false);
 
   const loadHistory = useCallback(() => {
@@ -38,51 +48,51 @@ export function useTranscript(source: StreamSource, threadId: string, registerAb
 
   useEffect(() => {
     const abort = new AbortController();
-    registerAbort(() => abort.abort("stopped"));
+    registerStop(() => {
+      if (abort.signal.aborted) {
+        return;
+      }
+      setCancelFailed(false);
+      cancelTurn(threadId).catch(() => setCancelFailed(true));
+      abort.abort("stopped" satisfies AbortReason);
+    });
 
-    const consume = async () => {
+    const run = async () => {
       setConnectError(null);
       dispatch({ mode: source.mode, type: "stream-open" });
       if (source.userText !== undefined) {
         dispatch({ text: source.userText, type: "local-user" });
       }
-      let received = false;
-      let reason: StreamEndReason = "eof";
-      try {
-        for await (const raw of source.open(abort.signal)) {
-          const frame = decodeFrame(raw);
-          // Only a v2 resume leaves settled history to REST; a v1 replay is reduced as it arrives.
-          if (!received && source.mode === "resume" && frame.kind === "protocol" && frame.version === 2) {
-            if (!historyRequested.current) {
-              loadHistory();
-            }
-          }
-          received = true;
-          dispatch({ frame, type: "frame" });
+      let first = true;
+      const result = await consumeStream(source.open, abort, (raw) => {
+        const frame = decodeFrame(raw);
+        // Only a v2 resume leaves settled history to REST; a v1 replay is reduced as it arrives.
+        if (first && source.mode === "resume" && frame.kind === "protocol" && frame.version === 2 && !historyRequested.current) {
+          loadHistory();
         }
-      } catch (cause) {
-        reason = "dropped";
-        if (!received && !abort.signal.aborted) {
-          setConnectError(String(cause));
-        }
-      }
-      if (abort.signal.reason === "superseded") {
+        first = false;
+        dispatch({ frame, type: "frame" });
+      });
+      if (result.reason === "superseded") {
         return;
       }
-      dispatch({ reason: abort.signal.aborted ? "stopped" : reason, type: "stream-end" });
+      if (result.failure !== null) {
+        setConnectError({ status: result.failure instanceof HttpError ? result.failure.status : null });
+      }
+      dispatch({ reason: result.reason, type: "stream-end" });
     };
 
     // StrictMode mounts, unmounts and remounts in one go. Opening on the next tick
     // means only the surviving effect sends a request — a POST /turns that reaches
     // the service consumes a recorded turn even if the client hangs up at once.
-    const timer = setTimeout(() => void consume(), 0);
+    const timer = setTimeout(() => void run(), 0);
     return () => {
       clearTimeout(timer);
-      abort.abort("superseded");
+      abort.abort("superseded" satisfies AbortReason);
     };
     // `source.key` changes whenever a new stream should be opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source.key]);
 
-  return { connectError, history, retryHistory: loadHistory, state };
+  return { cancelFailed, connectError, history, retryHistory: loadHistory, state };
 }
