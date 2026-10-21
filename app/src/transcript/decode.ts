@@ -106,7 +106,7 @@ function normalizeResult(raw: unknown): ActionResultView | null {
   };
 }
 
-export function normalizeArtifact(raw: unknown): ArtifactRecord | null {
+function normalizeArtifact(raw: unknown): ArtifactRecord | null {
   if (!isRecord(raw) || typeof raw.id !== "string") {
     return null;
   }

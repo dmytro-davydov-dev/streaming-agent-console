@@ -29,7 +29,7 @@ export function captureAnchor(box: ScrollBox & AnchorRow, rows: Iterable<AnchorR
 }
 
 /** Scrolls so the anchored row is back where it was; failing that, keeps the distance to the end. */
-export function restoreAnchor(box: ScrollBox & AnchorRow, anchor: Anchor): void {
+function restoreAnchor(box: ScrollBox & AnchorRow, anchor: Anchor): void {
   if (anchor.row?.isConnected) {
     box.scrollTop += anchor.row.getBoundingClientRect().top - box.getBoundingClientRect().top - anchor.offset;
   } else {

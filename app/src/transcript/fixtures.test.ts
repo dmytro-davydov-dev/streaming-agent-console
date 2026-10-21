@@ -7,7 +7,8 @@ import type { Block } from "./selectors";
 import { ROOT } from "./model";
 import { messageKey } from "./reducer";
 import { selectBlocks } from "./selectors";
-import { outline, replayAll } from "./testing";
+import { initialState } from "./reducer";
+import { loadFixture, outline, playTurn, replayAll, restMessages, run, withHistory } from "./testing";
 
 const FIXTURES = new URL("../../../fixtures/", import.meta.url).pathname;
 
@@ -104,5 +105,42 @@ describe("recorded fixtures", () => {
   it("homepage-gap keeps the latest delivery of a redelivered table", () => {
     const state = replayAll("homepage-gap.sse");
     expect(state.artifacts["table-2m3"]?.type).toBe("table");
+  });
+  it("welcome shows its prior exchange, then a completed markdown turn", () => {
+    const state = replayAll("welcome.sse");
+    expect(outline(selectBlocks(state))).toEqual(["user u1", "assistant a1", "thinking t2", "assistant a2", "turn-end completed"]);
+    expect(state.phase).toBe("completed");
+  });
+
+  it("slow-thinking completes across its long pause", () => {
+    const state = replayAll("slow-thinking.sse");
+    expect(state.phase).toBe("completed");
+    expect(state.endReason).toBe("complete");
+  });
+
+  it("silent-stall keeps the partial answer when the client gives up on the stalled stream", () => {
+    const { history, turns } = loadFixture("silent-stall.sse");
+    const live = turns[0].frames;
+    // What had arrived when the keep-alives stopped.
+    const before = live.slice(0, live.findIndex((entry) => entry.data.includes("targeting did not")));
+    const state = playTurn(withHistory(history), before, "stalled");
+    expect(state.phase).toBe("interrupted");
+    expect(state.endReason).toBe("stalled");
+    const answer = state.items[messageKey(ROOT, "a1")];
+    expect(answer && "content" in answer && answer.content).toMatch(/The creative worked; the $/);
+  });
+
+  it("history-heavy paged newest-first builds the same transcript as one page", () => {
+    const { history } = loadFixture("history-heavy.sse");
+    const all = restMessages(history);
+    const whole = outline(selectBlocks(withHistory(history)));
+    // The service's paging: 30 per page from the end; each page oldest-first.
+    let state = initialState();
+    for (let end = all.length; end > 0; end -= 30) {
+      const start = Math.max(end - 30, 0);
+      state = run(state, { exhausted: start === 0, messages: all.slice(start, end), pageId: String(end), type: "history-page" });
+    }
+    expect(all.length).toBeGreaterThan(300);
+    expect(outline(selectBlocks(state))).toEqual(whole);
   });
 });

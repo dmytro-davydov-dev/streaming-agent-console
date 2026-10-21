@@ -102,7 +102,7 @@ function UnsupportedProtocol({ version }: { version: number | null }) {
  * The top of the transcript: older history loads as it scrolls into view
  * (or on click), and this says whether it is loading, failed, or all there.
  */
-export function HistoryEdge({
+function HistoryEdge({
   blocksShown,
   boxRef,
   history,
