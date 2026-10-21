@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ScrollBox } from "./useTranscriptScroll";
 
-import { FollowScroll, NEAR_BOTTOM_PX } from "./useTranscriptScroll";
+import { captureAnchor, FollowScroll, NEAR_BOTTOM_PX } from "./useTranscriptScroll";
 
 /** A scroll container without layout: `scrollTop` clamps like a browser's, and `scroll` reports an event. */
 class Box implements ScrollBox {
@@ -119,5 +119,113 @@ describe("follow-scroll", () => {
     expect(follow.following).toBe(true);
     grow(follow, box, 400);
     expect(box.distance).toBe(0);
+  });
+});
+
+/** Rows stacked in a box at the viewport's top edge, so geometry can be measured. */
+class Layout extends Box {
+  rows: Row[];
+  constructor(heights: number[]) {
+    super(0);
+    this.rows = heights.map((height, i) => new Row(this, `r${i}`, height));
+    this.reflow();
+  }
+  reflow() {
+    this.scrollHeight = this.rows.reduce((sum, row) => sum + row.height, 0);
+  }
+  topOf(row: Row) {
+    let y = 0;
+    for (const other of this.rows) {
+      if (other === row) {
+        return y;
+      }
+      y += other.height;
+    }
+    throw new Error("detached row");
+  }
+  getBoundingClientRect() {
+    return { bottom: this.clientHeight, top: 0 };
+  }
+  readonly isConnected = true;
+  /** The first row whose top is in view, and where. */
+  firstVisible() {
+    const row = this.rows.find((r) => this.topOf(r) >= this.scrollTop)!;
+    return { offset: this.topOf(row) - this.scrollTop, row: row.name };
+  }
+}
+
+class Row {
+  constructor(
+    private readonly layout: Layout,
+    readonly name: string,
+    public height: number,
+  ) {}
+  get isConnected() {
+    return this.layout.rows.includes(this);
+  }
+  getBoundingClientRect() {
+    const top = this.layout.topOf(this) - this.layout.scrollTop;
+    return { bottom: top + this.height, top };
+  }
+}
+
+/** A history page goes in above, the way the hook does it: capture, merge, commit. */
+function prepend(follow: FollowScroll, layout: Layout, heights: number[], alsoBelow = 0) {
+  follow.hold(captureAnchor(layout, layout.rows));
+  const older = heights.map((height, i) => new Row(layout, `old${i}`, height));
+  layout.rows = [...older, ...layout.rows];
+  if (alsoBelow) {
+    layout.rows.push(new Row(layout, "live", alsoBelow));
+  }
+  layout.reflow();
+  follow.committed(layout);
+  follow.scrolled(layout);
+}
+
+describe("history anchoring", () => {
+  function reading() {
+    const changes: boolean[] = [];
+    const follow = new FollowScroll((value) => changes.push(value));
+    const layout = new Layout(Array.from({ length: 20 }, () => 150));
+    follow.settle(layout);
+    follow.scrolled(layout);
+    layout.scrollTop = 1000;
+    follow.scrolled(layout);
+    return { changes, follow, layout };
+  }
+
+  it("keeps the row the reader is on where it was when older rows go in above", () => {
+    const { follow, layout } = reading();
+    const before = layout.firstVisible();
+    prepend(follow, layout, [400, 90, 333]);
+    expect(layout.firstVisible()).toEqual(before);
+    expect(follow.following).toBe(false);
+  });
+
+  it("holds the row even when live output lands below in the same commit", () => {
+    const { follow, layout } = reading();
+    const before = layout.firstVisible();
+    prepend(follow, layout, [500], 700);
+    expect(layout.firstVisible()).toEqual(before);
+  });
+
+  it("falls back to the distance from the end when the anchored row is gone", () => {
+    const { follow, layout } = reading();
+    const fromEnd = layout.scrollHeight - layout.scrollTop;
+    follow.hold(captureAnchor(layout, layout.rows));
+    layout.rows = [new Row(layout, "old", 600), ...layout.rows.slice(1).filter((row) => row.name !== "r6")];
+    layout.reflow();
+    follow.committed(layout);
+    expect(layout.scrollHeight - layout.scrollTop).toBe(fromEnd);
+  });
+
+  it("stays at the bottom for a reader who is following", () => {
+    const follow = new FollowScroll(() => {});
+    const layout = new Layout([200, 200, 200]);
+    follow.settle(layout);
+    follow.scrolled(layout);
+    prepend(follow, layout, [300, 300]);
+    expect(layout.distance).toBe(0);
+    expect(follow.following).toBe(true);
   });
 });

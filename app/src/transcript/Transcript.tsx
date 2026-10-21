@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
 import type { StreamSource } from "../App";
 import type { TranscriptState } from "./model";
-import type { ConnectError, HistoryStatus } from "./useTranscript";
+import type { HistoryStatus } from "./history";
+import type { ConnectError } from "./useTranscript";
 
 import { isUnsupportedProtocol } from "./reducer";
 import { selectBlocks } from "./selectors";
@@ -24,11 +25,14 @@ type Props = {
 };
 
 export function Transcript({ onBusyChange, onReconnect, onWritableChange, registerStop, source, threadId }: Props) {
-  const { cancelFailed, connectError, history, retryHistory, state } = useTranscript(source, threadId, registerStop);
+  // A page arrives after render, by which time `holdAnchor` below is defined.
+  const { cancelFailed, connectError, history, loadOlderHistory, retryHistory, state } = useTranscript(source, threadId, registerStop, () =>
+    holdAnchor(),
+  );
   const blocks = useMemo(() => selectBlocks(state), [state]);
   const busy = isBusy(state);
 
-  const { boxRef, contentRef, following, jumpToLatest } = useTranscriptScroll(busy);
+  const { boxRef, contentRef, following, holdAnchor, jumpToLatest } = useTranscriptScroll(busy);
 
   const unsupported = isUnsupportedProtocol(state);
 
@@ -47,9 +51,10 @@ export function Transcript({ onBusyChange, onReconnect, onWritableChange, regist
   return (
     <div className="relative h-full">
       {/* `relative` keeps absolutely positioned descendants (sr-only labels) inside the scroll box; otherwise they stretch the page. */}
-      <div className="relative h-full overflow-y-auto" ref={boxRef}>
+      {/* Anchoring on history prepends is done by hand, so the browser's own scroll anchoring is off. */}
+      <div className="relative h-full overflow-y-auto [overflow-anchor:none]" ref={boxRef}>
         <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 sm:px-6" ref={contentRef}>
-          <HistoryBanner history={history} onRetry={retryHistory} />
+          <HistoryEdge blocksShown={blocks.length > 0} boxRef={boxRef} history={history} onLoadOlder={loadOlderHistory} onRetry={retryHistory} />
           <TranscriptContext value={context}>
             <BlockList blocks={blocks} />
           </TranscriptContext>
@@ -93,18 +98,87 @@ function UnsupportedProtocol({ version }: { version: number | null }) {
   );
 }
 
-function HistoryBanner({ history, onRetry }: { history: HistoryStatus; onRetry: () => void }) {
-  if (history.status !== "failed") {
-    return null;
+/**
+ * The top of the transcript: older history loads as it scrolls into view
+ * (or on click), and this says whether it is loading, failed, or all there.
+ */
+export function HistoryEdge({
+  blocksShown,
+  boxRef,
+  history,
+  onLoadOlder,
+  onRetry,
+}: {
+  blocksShown: boolean;
+  boxRef: RefObject<HTMLElement | null>;
+  history: HistoryStatus;
+  onLoadOlder: () => void;
+  onRetry: () => void;
+}) {
+  const sentinel = useRef<HTMLButtonElement>(null);
+  const more = history.status === "loaded" && history.cursor !== null;
+
+  // Re-observing after every page reports the sentinel at once if it is still in
+  // view, so a short transcript keeps loading until it fills the box or runs out.
+  useEffect(() => {
+    const target = sentinel.current;
+    if (!more || !target) {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          onLoadOlder();
+        }
+      },
+      { root: boxRef.current, rootMargin: "400px 0px 0px 0px" },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [more, history, boxRef, onLoadOlder]);
+
+  if (history.status === "failed") {
+    return (
+      <div
+        className="flex items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900"
+        data-anchor-skip
+        role="alert"
+      >
+        <span>{history.cursor === undefined ? "Couldn't load the conversation history." : "Couldn't load earlier messages."}</span>
+        <button className="rounded border border-red-300 bg-white px-2 py-1 text-xs font-medium hover:bg-red-100" onClick={onRetry} type="button">
+          Retry
+        </button>
+      </div>
+    );
   }
-  return (
-    <div className="flex items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900" role="alert">
-      <span>Couldn't load earlier messages.</span>
-      <button className="rounded border border-red-300 bg-white px-2 py-1 text-xs font-medium hover:bg-red-100" onClick={onRetry} type="button">
-        Retry
+  if (history.status === "loading" && history.cursor !== undefined) {
+    return (
+      <p className="flex h-6 items-center justify-center text-xs text-neutral-400" data-anchor-skip role="status">
+        Loading earlier messages…
+      </p>
+    );
+  }
+  if (more) {
+    return (
+      <button
+        className="h-6 self-center rounded px-2 text-xs font-medium text-neutral-500 hover:text-neutral-800 focus-visible:outline-2 focus-visible:outline-sky-500"
+        data-anchor-skip
+        onClick={onLoadOlder}
+        ref={sentinel}
+        type="button"
+      >
+        Load earlier messages
       </button>
-    </div>
-  );
+    );
+  }
+  if (history.status === "loaded" && blocksShown) {
+    return (
+      <p className="flex h-6 items-center justify-center text-xs text-neutral-400" data-anchor-skip>
+        Start of conversation
+      </p>
+    );
+  }
+  return null;
 }
 
 /** The one place that says what the thread is doing right now. */

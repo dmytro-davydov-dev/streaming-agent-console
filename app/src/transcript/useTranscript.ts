@@ -1,19 +1,15 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 import type { StreamSource } from "../App";
+import type { HistoryStatus } from "./history";
 import type { AbortReason } from "./stream";
 
 import { cancelTurn, fetchMessages, HttpError } from "../api/client";
 import { decodeFrame } from "./decode";
+import { HistoryPager } from "./history";
 import { SUPPORTED_PROTOCOL } from "./model";
 import { initialState, reduce } from "./reducer";
 import { consumeStream } from "./stream";
-
-export type HistoryStatus =
-  | { status: "idle" }
-  | { status: "loading" }
-  | { status: "failed"; message: string }
-  | { status: "loaded"; cursor: string | null };
 
 /** A stream that broke before its first frame. `status` is the HTTP status when the service answered at all. */
 export type ConnectError = { status: number | null };
@@ -27,25 +23,42 @@ export type ConnectError = { status: number | null };
  * asks the service to cancel and closes the local reader. Unmounting or
  * opening a new stream closes the old one too, but as `superseded` — that is
  * navigation, not a Stop, so the turn is neither cancelled nor marked stopped.
+ *
+ * Settled history comes from paged REST reads, newest page first once the
+ * resume confirms v2. `beforeHistoryPage` runs just before a page is merged,
+ * so the view can note what the reader is looking at and keep it in place.
  */
-export function useTranscript(source: StreamSource, threadId: string, registerStop: (stop: () => void) => void) {
+export function useTranscript(
+  source: StreamSource,
+  threadId: string,
+  registerStop: (stop: () => void) => void,
+  beforeHistoryPage: () => void,
+) {
   const [state, dispatch] = useReducer(reduce, undefined, initialState);
   const [history, setHistory] = useState<HistoryStatus>({ status: "idle" });
   const [connectError, setConnectError] = useState<ConnectError | null>(null);
   /** Stop closed the stream locally, but the service may still be running the turn. */
   const [cancelFailed, setCancelFailed] = useState(false);
-  const historyRequested = useRef(false);
+  const beforePage = useRef(beforeHistoryPage);
+  useLayoutEffect(() => {
+    beforePage.current = beforeHistoryPage;
+  });
+  // The component remounts for another thread, so one pager serves one thread.
+  const [pager] = useState(
+    () =>
+      new HistoryPager(
+        (cursor) => fetchMessages(threadId, cursor),
+        (page, cursor) => {
+          beforePage.current();
+          dispatch({ exhausted: page.next_cursor === null, messages: page.messages, pageId: cursor ?? "newest", type: "history-page" });
+        },
+        setHistory,
+      ),
+  );
 
-  const loadHistory = useCallback(() => {
-    historyRequested.current = true;
-    setHistory({ status: "loading" });
-    fetchMessages(threadId)
-      .then((page) => {
-        dispatch({ exhausted: page.next_cursor === null, messages: page.messages, pageId: "newest", type: "history-page" });
-        setHistory({ cursor: page.next_cursor, status: "loaded" });
-      })
-      .catch((cause: unknown) => setHistory({ message: String(cause), status: "failed" }));
-  }, [threadId]);
+  useEffect(() => () => pager.detach(), [pager]);
+  const loadOlderHistory = useCallback(() => pager.loadOlder(), [pager]);
+  const retryHistory = useCallback(() => pager.retry(), [pager]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -68,8 +81,8 @@ export function useTranscript(source: StreamSource, threadId: string, registerSt
       const result = await consumeStream(source.open, abort, (raw) => {
         const frame = decodeFrame(raw);
         const announced = frame.kind === "protocol" ? frame.version : null;
-        if (first && source.mode === "resume" && announced === SUPPORTED_PROTOCOL && !historyRequested.current) {
-          loadHistory();
+        if (first && source.mode === "resume" && announced === SUPPORTED_PROTOCOL) {
+          pager.loadNewest();
         }
         first = false;
         dispatch({ frame, type: "frame" });
@@ -99,5 +112,12 @@ export function useTranscript(source: StreamSource, threadId: string, registerSt
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source.key]);
 
-  return { cancelFailed, connectError, history, retryHistory: loadHistory, state };
+  return {
+    cancelFailed,
+    connectError,
+    history,
+    loadOlderHistory,
+    retryHistory,
+    state,
+  };
 }

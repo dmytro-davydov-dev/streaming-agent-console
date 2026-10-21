@@ -6,6 +6,37 @@ export const NEAR_BOTTOM_PX = 80;
 /** The slice of a scroll container the follow logic reads and writes. */
 export type ScrollBox = { scrollTop: number; readonly scrollHeight: number; readonly clientHeight: number };
 
+type Edges = { readonly top: number; readonly bottom: number };
+/** The slice of an element anchoring reads. */
+export type AnchorRow = { readonly isConnected: boolean; getBoundingClientRect(): Edges };
+
+/**
+ * What the reader is looking at before older history goes in above it: the
+ * first row still visible and how far it sits below the box's top edge, plus
+ * the distance to the end of the content in case that row is replaced.
+ */
+export type Anchor = { row: AnchorRow | null; offset: number; fromEnd: number };
+
+export function captureAnchor(box: ScrollBox & AnchorRow, rows: Iterable<AnchorRow>): Anchor {
+  const top = box.getBoundingClientRect().top;
+  for (const row of rows) {
+    const edges = row.getBoundingClientRect();
+    if (edges.bottom > top) {
+      return { fromEnd: box.scrollHeight - box.scrollTop, offset: edges.top - top, row };
+    }
+  }
+  return { fromEnd: box.scrollHeight - box.scrollTop, offset: 0, row: null };
+}
+
+/** Scrolls so the anchored row is back where it was; failing that, keeps the distance to the end. */
+export function restoreAnchor(box: ScrollBox & AnchorRow, anchor: Anchor): void {
+  if (anchor.row?.isConnected) {
+    box.scrollTop += anchor.row.getBoundingClientRect().top - box.getBoundingClientRect().top - anchor.offset;
+  } else {
+    box.scrollTop = box.scrollHeight - anchor.fromEnd;
+  }
+}
+
 /**
  * Decides whether the transcript keeps the newest output in view.
  *
@@ -18,6 +49,7 @@ export type ScrollBox = { scrollTop: number; readonly scrollHeight: number; read
 export class FollowScroll {
   following = true;
   private lastTop = 0;
+  private anchor: Anchor | null = null;
 
   constructor(private readonly onChange: (following: boolean) => void) {}
 
@@ -40,6 +72,21 @@ export class FollowScroll {
     if (this.following) {
       this.pin(box);
     }
+  }
+
+  /** Older history is about to be inserted above: keep what the reader sees in place at the next commit. */
+  hold(anchor: Anchor): void {
+    this.anchor = anchor;
+  }
+
+  /** The commit after `hold`: put the anchored row back, then follow as usual. */
+  committed(box: ScrollBox & AnchorRow): void {
+    if (this.anchor) {
+      restoreAnchor(box, this.anchor);
+      this.anchor = null;
+      this.lastTop = box.scrollTop;
+    }
+    this.settle(box);
   }
 
   /** Jump to latest. */
@@ -70,6 +117,10 @@ export class FollowScroll {
  * a render: a resized viewport always, content only while a turn is `live` —
  * once it settles, growth comes from the reader unfolding something, and they
  * want to read it from its top rather than be carried to its end.
+ *
+ * `holdAnchor` is called right before older history is merged; the commit
+ * that inserts it restores the reader's row (native `overflow-anchor` is off
+ * on the box, so the browser does not correct the same shift a second time).
  */
 export function useTranscriptScroll(live: boolean) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -105,9 +156,15 @@ export function useTranscriptScroll(live: boolean) {
 
   useLayoutEffect(() => {
     if (boxRef.current) {
-      follow.settle(boxRef.current);
+      follow.committed(boxRef.current);
     }
   });
+
+  const holdAnchor = useCallback(() => {
+    if (boxRef.current && contentRef.current) {
+      follow.hold(captureAnchor(boxRef.current, contentRef.current.querySelectorAll(":scope > :not([data-anchor-skip])")));
+    }
+  }, [follow]);
 
   const jumpToLatest = useCallback(() => {
     if (boxRef.current) {
@@ -115,5 +172,5 @@ export function useTranscriptScroll(live: boolean) {
     }
   }, [follow]);
 
-  return { boxRef, contentRef, following, jumpToLatest };
+  return { boxRef, contentRef, following, holdAnchor, jumpToLatest };
 }
