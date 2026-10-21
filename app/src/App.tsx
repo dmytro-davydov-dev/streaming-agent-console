@@ -32,6 +32,8 @@ export function App() {
   const [viewKey, setViewKey] = useState("");
   const [source, setSource] = useState<StreamSource | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
+  /** False on a thread whose protocol the transcript cannot render. */
+  const [writable, setWritable] = useState(true);
   /** Narrow screens only: the thread list is a drawer. */
   const [navOpen, setNavOpen] = useState(false);
   /** Set by the transcript so the composer's Stop button can cancel the live turn. */
@@ -54,6 +56,7 @@ export function App() {
       setThreadId(id);
       setViewKey(`${id}:${sequence.current}`);
       setBusy(false);
+      setWritable(true);
       setNavOpen(false);
       setSource({ key: `resume:${id}:${sequence.current}`, mode: "resume", open: (signal) => resumeThread(id, signal) });
     },
@@ -88,6 +91,7 @@ export function App() {
           key={viewKey}
           onBusyChange={setBusy}
           onReconnect={() => openThread(threadId)}
+          onWritableChange={setWritable}
           registerStop={(stopCurrent) => {
             stopTurn.current = stopCurrent;
           }}
@@ -127,7 +131,7 @@ export function App() {
           </button>
         </header>
         <div className="min-h-0 flex-1">{transcript}</div>
-        <Composer disabled={!threadId} isStreaming={isStreaming} onSend={send} onStop={stop} />
+        <Composer disabled={!threadId || !writable} isStreaming={isStreaming} onSend={send} onStop={stop} />
       </main>
     </div>
   );

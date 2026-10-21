@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import type { ThreadDto } from "../api/types";
 
 import { fetchThreads } from "../api/client";
-import { formatThreadTitle } from "./threadTitle";
 
 type Props = {
   onSelect: (id: string) => void;
@@ -49,10 +48,10 @@ export function ThreadList({ onSelect, selectedId }: Props) {
           }`}
           key={thread.id}
           onClick={() => onSelect(thread.id)}
-          title={formatThreadTitle(thread.title)}
+          title={thread.title}
           type="button"
         >
-          {formatThreadTitle(thread.title)}
+          {thread.title}
         </button>
       ))}
       {cursor && (

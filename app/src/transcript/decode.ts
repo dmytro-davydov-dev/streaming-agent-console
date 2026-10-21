@@ -3,13 +3,13 @@ import type { ActionResultView, ArtifactRecord, WireMessage } from "./model";
 
 import { ROOT } from "./model";
 
-/** What one SSE frame means, independent of protocol version. */
+/** What one v2 SSE frame means. Protocol v1 is not decoded — see README. */
 export type DecodedFrame =
   /** A blank dispatch — keep-alive comments end up here. Proof the connection is alive, nothing more. */
   | { kind: "activity" }
   | { kind: "protocol"; version: number }
-  | { kind: "messages"; channel: "streaming" | "final"; scope: string; messages: WireMessage[]; ns: 1 | 2 }
-  | { kind: "error"; scope: string; problem: ProblemDetails; terminal: boolean }
+  | { kind: "messages"; channel: "streaming" | "final"; scope: string; messages: WireMessage[] }
+  | { kind: "error"; scope: string; problem: ProblemDetails }
   | { kind: "complete" }
   | { kind: "unknown"; event: string };
 
@@ -33,23 +33,12 @@ export function decodeFrame(frame: StreamFrame): DecodedFrame {
         return { event: frame.event, kind: "unknown" };
       }
       const raw = Array.isArray(payload) ? payload : [payload];
-      return { channel, kind: "messages", messages: raw.map(normalizeMessage), ns: 2, scope };
+      return { channel, kind: "messages", messages: raw.map(normalizeMessage), scope };
     }
     case "error":
-      return { kind: "error", problem: normalizeProblem(payload), scope, terminal: false };
+      return { kind: "error", problem: normalizeProblem(payload), scope };
     case "complete":
-    case "done":
       return { kind: "complete" };
-    case "fail":
-      // v1's failure frame ends the turn, unlike a v2 error frame.
-      return {
-        kind: "error",
-        problem: { detail: stringOr(isRecord(payload) ? payload.message : undefined, ""), title: "The turn failed" },
-        scope: ROOT,
-        terminal: true,
-      };
-    case "message":
-      return decodeLegacyMessage(payload) ?? { event: frame.event, kind: "unknown" };
     default:
       return { event: frame.event, kind: "unknown" };
   }
@@ -192,59 +181,6 @@ function normalizeProblem(raw: unknown): ProblemDetails {
     status: typeof raw.status === "number" ? raw.status : undefined,
     title: stringOr(raw.title, "Something went wrong"),
   };
-}
-
-/**
- * Protocol v1 (PROTOCOL_V1.md), mapped onto the same messages v2 produces so
- * nothing downstream branches on version. Identity is the thread-wide `seq`,
- * kept in its own namespace so it cannot collide with a v2 id.
- */
-export function decodeLegacyMessage(payload: unknown): DecodedFrame | null {
-  const message = normalizeLegacy(payload);
-  if (!message) {
-    return null;
-  }
-  return { channel: message.channel, kind: "messages", messages: [message.message], ns: 1, scope: ROOT };
-}
-
-function normalizeLegacy(payload: unknown): { channel: "streaming" | "final"; message: WireMessage } | null {
-  if (!isRecord(payload) || typeof payload.seq !== "number") {
-    return null;
-  }
-  const id = String(payload.seq);
-  switch (payload.kind) {
-    case "user":
-      return { channel: "final", message: { attachments: [], content: stringOr(payload.body, ""), id, type: "user" } };
-    case "bot":
-      if (typeof payload.append === "string") {
-        return { channel: "streaming", message: { content: payload.append, id, type: "assistant" } };
-      }
-      if (typeof payload.body === "string") {
-        return { channel: "final", message: { content: payload.body, id, type: "assistant" } };
-      }
-      // `done` without a body settles what the appends built; an empty delta does exactly that.
-      return { channel: "streaming", message: { content: "", id, type: "assistant" } };
-    case "tool":
-      return {
-        channel: "final",
-        message: {
-          artifacts: arrayOf(payload.attachments, normalizeArtifact),
-          endedAt: null,
-          hasSucceeded: payload.status === "ok" ? true : payload.status === "error" ? false : null,
-          icon: "",
-          id,
-          input: undefined,
-          kind: "tool",
-          opensScope: null,
-          results: [],
-          startedAt: null,
-          title: stringOr(payload.name, "Tool call"),
-          type: "action",
-        },
-      };
-    default:
-      return { channel: "final", message: { id, type: "unsupported", wireType: `v1:${String(payload.kind)}` } };
-  }
 }
 
 // ---- narrowing helpers ----

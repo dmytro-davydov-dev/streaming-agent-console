@@ -5,6 +5,7 @@ import type { AbortReason } from "./stream";
 
 import { cancelTurn, fetchMessages, HttpError } from "../api/client";
 import { decodeFrame } from "./decode";
+import { SUPPORTED_PROTOCOL } from "./model";
 import { initialState, reduce } from "./reducer";
 import { consumeStream } from "./stream";
 
@@ -66,12 +67,16 @@ export function useTranscript(source: StreamSource, threadId: string, registerSt
       let first = true;
       const result = await consumeStream(source.open, abort, (raw) => {
         const frame = decodeFrame(raw);
-        // Only a v2 resume leaves settled history to REST; a v1 replay is reduced as it arrives.
-        if (first && source.mode === "resume" && frame.kind === "protocol" && frame.version === 2 && !historyRequested.current) {
+        const announced = frame.kind === "protocol" ? frame.version : null;
+        if (first && source.mode === "resume" && announced === SUPPORTED_PROTOCOL && !historyRequested.current) {
           loadHistory();
         }
         first = false;
         dispatch({ frame, type: "frame" });
+        if (announced !== null && announced !== SUPPORTED_PROTOCOL) {
+          // The reducer has marked the thread unsupported and will read nothing more from this stream.
+          abort.abort("superseded" satisfies AbortReason);
+        }
       });
       if (result.reason === "superseded") {
         return;

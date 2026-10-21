@@ -10,15 +10,13 @@ type Context = { artifacts: Record<string, ArtifactRecord>; live: boolean };
 
 export const TranscriptContext = createContext<Context>({ artifacts: {}, live: false });
 
-const QA = { "data-qa": "msg-v2" } as const;
-
 export function BlockList({ blocks }: { blocks: Block[] }) {
   return blocks.map((block) => {
     switch (block.kind) {
       case "group":
         return <ActionGroup entries={block.entries} key={block.key} />;
       case "artifact":
-        return <ArtifactView artifact={block.artifact} artifactId={block.artifactId} key={block.key} qa />;
+        return <ArtifactView artifact={block.artifact} artifactId={block.artifactId} key={block.key} />;
       case "item":
         return <ItemView item={block.item} key={block.key} />;
     }
@@ -31,7 +29,7 @@ const ItemView = memo(function ItemView({ item }: { item: PlainItem }) {
   switch (item.type) {
     case "user":
       return (
-        <div {...QA} className="ml-auto flex max-w-[85%] flex-col items-end gap-2">
+        <div className="ml-auto flex max-w-[85%] flex-col items-end gap-2">
           {item.content && (
             <div className="rounded-2xl rounded-br-sm bg-neutral-900 px-4 py-2.5 text-sm text-white [&_.markdown_a]:text-white">
               <Markdown content={item.content} />
@@ -50,7 +48,7 @@ const ItemView = memo(function ItemView({ item }: { item: PlainItem }) {
       );
     case "assistant":
       return (
-        <div {...QA} className="text-sm leading-relaxed">
+        <div className="text-sm leading-relaxed">
           <Markdown content={item.content} />
         </div>
       );
@@ -58,7 +56,7 @@ const ItemView = memo(function ItemView({ item }: { item: PlainItem }) {
       return <ThinkingView content={item.content} settled={item.settled} />;
     case "error":
       return (
-        <div {...QA} className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">
+        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">
           <p className="font-medium">
             {item.problem.title}
             {item.problem.status !== undefined && <span className="ml-2 text-xs font-normal text-red-700">({item.problem.status})</span>}
@@ -68,13 +66,13 @@ const ItemView = memo(function ItemView({ item }: { item: PlainItem }) {
       );
     case "unsupported":
       return (
-        <div {...QA} className="rounded-md border border-dashed border-neutral-300 px-3 py-1.5 text-xs text-neutral-500">
+        <div className="rounded-md border border-dashed border-neutral-300 px-3 py-1.5 text-xs text-neutral-500">
           Unsupported content (<code>{item.wireType}</code>) was skipped.
         </div>
       );
     case "question":
       return (
-        <section {...QA} aria-label="Question from the assistant" className="rounded-lg border border-sky-200 bg-sky-50/60 px-4 py-3 text-sm">
+        <section aria-label="Question from the assistant" className="rounded-lg border border-sky-200 bg-sky-50/60 px-4 py-3 text-sm">
           {item.questions.map((question, index) => (
             <div className={index > 0 ? "mt-3 border-t border-sky-100 pt-3" : ""} key={`${index}:${question.id}`}>
               {question.header && <p className="text-xs font-semibold tracking-wide text-sky-800 uppercase">{question.header}</p>}
@@ -105,7 +103,7 @@ function ThinkingView({ content, settled }: { content: string; settled: boolean 
   const active = live && !settled;
   const preview = content.replace(/\s+/g, " ").trim();
   return (
-    <div {...QA} className="text-sm text-neutral-500">
+    <div className="text-sm text-neutral-500">
       <button
         aria-expanded={open}
         className="flex max-w-full items-start gap-2 text-left hover:text-neutral-800"
@@ -179,7 +177,7 @@ function ActionRow({ children, item }: { children: Block[] | null; item: ActionI
   );
 
   return (
-    <div {...QA} data-status={status}>
+    <div data-status={status}>
       {expandable ? (
         <button
           aria-expanded={open}

@@ -6,14 +6,13 @@ import { isRecord } from "../decode";
 
 const PREVIEW_ROWS = 25;
 
-type Props = { artifact: ArtifactRecord | null; artifactId: string; qa?: boolean };
+type Props = { artifact: ArtifactRecord | null; artifactId: string };
 
-/** One artifact at its place in the transcript. `qa` marks it as a transcript message in its own right. */
-export const ArtifactView = memo(function ArtifactView({ artifact, artifactId, qa = false }: Props) {
-  const marker = qa ? { "data-qa": "msg-v2" } : {};
+/** One artifact at its place in the transcript. */
+export const ArtifactView = memo(function ArtifactView({ artifact, artifactId }: Props) {
   if (!artifact) {
     return (
-      <div {...marker} className="rounded-md border border-dashed border-neutral-300 px-3 py-2 text-xs text-neutral-500">
+      <div className="rounded-md border border-dashed border-neutral-300 px-3 py-2 text-xs text-neutral-500">
         Artifact <code>{artifactId}</code> was referenced but never delivered.
       </div>
     );
@@ -21,25 +20,25 @@ export const ArtifactView = memo(function ArtifactView({ artifact, artifactId, q
   switch (artifact.type) {
     case "table":
       return (
-        <div {...marker}>
+        <div>
           <TableArtifact columns={artifact.columns} />
         </div>
       );
     case "file":
       return (
-        <div {...marker}>
+        <div>
           <FileCard name={artifact.fileName} size={artifact.fileSize} type={artifact.fileType} />
         </div>
       );
     case "chart":
       return (
-        <div {...marker}>
+        <div>
           <ChartPlaceholder data={artifact.data} layout={artifact.layout} />
         </div>
       );
     case "unsupported":
       return (
-        <div {...marker} className="rounded-md border border-dashed border-neutral-300 px-3 py-2 text-xs text-neutral-500">
+        <div className="rounded-md border border-dashed border-neutral-300 px-3 py-2 text-xs text-neutral-500">
           Unsupported artifact type <code>{artifact.wireType}</code> — not shown.
         </div>
       );

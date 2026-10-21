@@ -4,6 +4,7 @@ import type { StreamSource } from "../App";
 import type { TranscriptState } from "./model";
 import type { ConnectError, HistoryStatus } from "./useTranscript";
 
+import { isUnsupportedProtocol } from "./reducer";
 import { selectBlocks } from "./selectors";
 import { useTranscript } from "./useTranscript";
 import { useTranscriptScroll } from "./useTranscriptScroll";
@@ -18,16 +19,21 @@ type Props = {
   registerStop: (stop: () => void) => void;
   /** Reopens the thread from scratch; a resume picks up a turn still running on the service. */
   onReconnect: () => void;
+  /** False when the thread speaks a protocol this console does not render, so a new turn could not be shown. */
+  onWritableChange: (writable: boolean) => void;
 };
 
-export function Transcript({ onBusyChange, onReconnect, registerStop, source, threadId }: Props) {
+export function Transcript({ onBusyChange, onReconnect, onWritableChange, registerStop, source, threadId }: Props) {
   const { cancelFailed, connectError, history, retryHistory, state } = useTranscript(source, threadId, registerStop);
   const blocks = useMemo(() => selectBlocks(state), [state]);
   const busy = isBusy(state);
 
   const { boxRef, contentRef, following, jumpToLatest } = useTranscriptScroll(busy);
 
+  const unsupported = isUnsupportedProtocol(state);
+
   useEffect(() => onBusyChange(busy), [busy, onBusyChange]);
+  useEffect(() => onWritableChange(!unsupported), [unsupported, onWritableChange]);
 
   // Sending is asking to see the answer, wherever the reader had scrolled to.
   useLayoutEffect(() => {
@@ -40,20 +46,25 @@ export function Transcript({ onBusyChange, onReconnect, registerStop, source, th
 
   return (
     <div className="relative h-full">
-      <div className="h-full overflow-y-auto" ref={boxRef}>
+      {/* `relative` keeps absolutely positioned descendants (sr-only labels) inside the scroll box; otherwise they stretch the page. */}
+      <div className="relative h-full overflow-y-auto" ref={boxRef}>
         <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 sm:px-6" ref={contentRef}>
           <HistoryBanner history={history} onRetry={retryHistory} />
           <TranscriptContext value={context}>
             <BlockList blocks={blocks} />
           </TranscriptContext>
-          <StatusLine
-            blocksShown={blocks.length > 0}
-            cancelFailed={cancelFailed}
-            connectError={connectError}
-            history={history}
-            onReconnect={onReconnect}
-            state={state}
-          />
+          {unsupported ? (
+            <UnsupportedProtocol version={state.protocol} />
+          ) : (
+            <StatusLine
+              blocksShown={blocks.length > 0}
+              cancelFailed={cancelFailed}
+              connectError={connectError}
+              history={history}
+              onReconnect={onReconnect}
+              state={state}
+            />
+          )}
         </div>
       </div>
       {!following && (
@@ -71,6 +82,15 @@ export function Transcript({ onBusyChange, onReconnect, registerStop, source, th
 
 function isBusy(state: TranscriptState): boolean {
   return state.phase === "streaming" || (state.phase === "connecting" && state.mode === "turn");
+}
+
+function UnsupportedProtocol({ version }: { version: number | null }) {
+  return (
+    <div className="mx-auto max-w-md py-16 text-center text-sm text-neutral-500" role="status">
+      <p className="font-medium text-neutral-700">This thread uses protocol v{version}, which this console doesn't display.</p>
+      <p className="mt-1">Only protocol v2 conversations are supported. Pick another thread to continue.</p>
+    </div>
+  );
 }
 
 function HistoryBanner({ history, onRetry }: { history: HistoryStatus; onRetry: () => void }) {

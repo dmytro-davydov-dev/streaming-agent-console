@@ -10,8 +10,8 @@ import type {
   WireMessage,
 } from "./model";
 
-import { decodeLegacyMessage, isRecord, normalizeMessage } from "./decode";
-import { ROOT } from "./model";
+import { isRecord, normalizeMessage } from "./decode";
+import { ROOT, SUPPORTED_PROTOCOL } from "./model";
 
 export type TranscriptAction =
   | { type: "stream-open"; mode: StreamMode }
@@ -29,7 +29,6 @@ export function initialState(): TranscriptState {
     endReason: null,
     endedOnError: false,
     epoch: 0,
-    historySource: "rest",
     items: {},
     mode: null,
     order: {},
@@ -83,15 +82,22 @@ export function reduce(state: TranscriptState, action: TranscriptAction): Transc
   }
 }
 
+export function isUnsupportedProtocol(state: TranscriptState): boolean {
+  return state.protocol !== null && state.protocol !== SUPPORTED_PROTOCOL;
+}
+
 function reduceFrame(state: TranscriptState, frame: DecodedFrame): TranscriptState {
+  if (isUnsupportedProtocol(state) && frame.kind !== "protocol") {
+    return state;
+  }
   switch (frame.kind) {
     case "activity":
     case "unknown":
       return state;
     case "protocol": {
-      if (state.replaying && frame.version === 1) {
-        // No bookmark will come: v1 replay is history and must be reduced as it arrives.
-        return { ...state, historySource: "replay", protocol: 1, replaying: false };
+      if (frame.version !== SUPPORTED_PROTOCOL) {
+        // Nothing this stream sends will be read; `idle` keeps a later stream-end from recording a turn outcome.
+        return { ...state, phase: "idle", protocol: frame.version, replaying: false };
       }
       return state.protocol === frame.version ? state : { ...state, protocol: frame.version };
     }
@@ -117,36 +123,33 @@ function reduceFrame(state: TranscriptState, frame: DecodedFrame): TranscriptSta
       append(d, frame.scope, item);
       markLive(d);
       d.endedOnError = true;
-      if (frame.terminal) {
-        finish(d, "failed", "error");
-      }
       return d;
     }
     case "messages": {
       const d = draft(state);
       for (const message of frame.messages) {
-        if (d.replaying && frame.ns === 2) {
+        if (d.replaying) {
           if (message.type === "bookmark") {
             d.replaying = false;
           } else if ("id" in message && message.id !== null && message.type !== "unsupported") {
-            d.replayAnchor[frame.scope] = messageKey(frame.ns, frame.scope, message.id);
+            d.replayAnchor[frame.scope] = messageKey(frame.scope, message.id);
           }
           continue;
         }
-        applyLive(d, frame.ns, frame.scope, frame.channel, message);
+        applyLive(d, frame.scope, frame.channel, message);
       }
       return d;
     }
   }
 }
 
-function applyLive(d: TranscriptState, ns: 1 | 2, scope: string, channel: "streaming" | "final", m: WireMessage): void {
+function applyLive(d: TranscriptState, scope: string, channel: "streaming" | "final", m: WireMessage): void {
   switch (m.type) {
     case "bookmark":
     case "metadata":
       return;
     case "artifact": {
-      const key = refKey(ns, scope, m.artifactId, lastMessageKey(d, scope));
+      const key = refKey(scope, m.artifactId, lastMessageKey(d, scope));
       if (!d.items[key]) {
         append(d, scope, { artifactId: m.artifactId, key, scope, type: "artifact" });
       }
@@ -154,14 +157,14 @@ function applyLive(d: TranscriptState, ns: 1 | 2, scope: string, channel: "strea
       return;
     }
     case "unsupported": {
-      const key = m.id !== null ? messageKey(ns, scope, m.id) : JSON.stringify(["unsupported", d.serial++]);
+      const key = m.id !== null ? messageKey(scope, m.id) : JSON.stringify(["unsupported", d.serial++]);
       upsert(d, scope, { key, scope, type: "unsupported", wireType: m.wireType });
       markLive(d);
       return;
     }
     case "assistant":
     case "thinking": {
-      const key = messageKey(ns, scope, m.id);
+      const key = messageKey(scope, m.id);
       const existing = d.items[key];
       let content = m.content;
       if (channel === "streaming" && existing?.type === m.type) {
@@ -178,7 +181,7 @@ function applyLive(d: TranscriptState, ns: 1 | 2, scope: string, channel: "strea
       return;
     }
     case "action": {
-      const key = messageKey(ns, scope, m.id);
+      const key = messageKey(scope, m.id);
       const { type: _type, ...action } = m;
       upsert(d, scope, { action, interrupted: false, key, scope, type: "action" });
       registerAction(d, key, action, () => true);
@@ -186,13 +189,13 @@ function applyLive(d: TranscriptState, ns: 1 | 2, scope: string, channel: "strea
       return;
     }
     case "user": {
-      const key = messageKey(ns, scope, m.id);
+      const key = messageKey(scope, m.id);
       upsert(d, scope, { attachments: m.attachments, content: m.content, id: m.id, key, scope, type: "user" });
       markLive(d);
       return;
     }
     case "question": {
-      const key = messageKey(ns, scope, m.id);
+      const key = messageKey(scope, m.id);
       upsert(d, scope, { id: m.id, key, questions: m.questions, scope, type: "question" });
       markLive(d);
       return;
@@ -209,7 +212,7 @@ function mergeHistory(state: TranscriptState, messages: unknown[], pageId: strin
   const pageArtifacts = new Set<string>();
 
   for (const raw of messages) {
-    const { message, ns, scope } = normalizeHistoryEntry(raw);
+    const { message, scope } = normalizeHistoryEntry(raw);
     const prev = previous[scope] ?? `page:${pageId}`;
     let item: Item;
     switch (message.type) {
@@ -217,23 +220,23 @@ function mergeHistory(state: TranscriptState, messages: unknown[], pageId: strin
       case "metadata":
         continue;
       case "artifact": {
-        const key = refKey(ns, scope, message.artifactId, prev);
+        const key = refKey(scope, message.artifactId, prev);
         item = { artifactId: message.artifactId, key, scope, type: "artifact" };
         break;
       }
       case "unsupported": {
-        const key = message.id !== null ? messageKey(ns, scope, message.id) : JSON.stringify(["unsupported", d.serial++]);
+        const key = message.id !== null ? messageKey(scope, message.id) : JSON.stringify(["unsupported", d.serial++]);
         item = { key, scope, type: "unsupported", wireType: message.wireType };
         break;
       }
       case "assistant":
       case "thinking": {
-        const key = messageKey(ns, scope, message.id);
+        const key = messageKey(scope, message.id);
         item = { content: message.content, epoch: -1, id: message.id, key, scope, settled: true, type: message.type };
         break;
       }
       case "action": {
-        const key = messageKey(ns, scope, message.id);
+        const key = messageKey(scope, message.id);
         const { type: _type, ...action } = message;
         // Settled history never holds the turn in flight, so an action still
         // marked running there was cut off and will never settle.
@@ -241,12 +244,12 @@ function mergeHistory(state: TranscriptState, messages: unknown[], pageId: strin
         break;
       }
       case "user": {
-        const key = messageKey(ns, scope, message.id);
+        const key = messageKey(scope, message.id);
         item = { attachments: message.attachments, content: message.content, id: message.id, key, scope, type: "user" };
         break;
       }
       case "question": {
-        const key = messageKey(ns, scope, message.id);
+        const key = messageKey(scope, message.id);
         item = { id: message.id, key, questions: message.questions, scope, type: "question" };
         break;
       }
@@ -285,16 +288,10 @@ function mergeHistory(state: TranscriptState, messages: unknown[], pageId: strin
   return d;
 }
 
-function normalizeHistoryEntry(raw: unknown): { message: WireMessage; ns: 1 | 2; scope: string } {
-  if (isRecord(raw) && typeof raw.type !== "string" && typeof raw.seq === "number") {
-    const legacy = decodeLegacyMessage(raw);
-    if (legacy?.kind === "messages" && legacy.messages[0]) {
-      return { message: legacy.messages[0], ns: 1, scope: ROOT };
-    }
-  }
+function normalizeHistoryEntry(raw: unknown): { message: WireMessage; scope: string } {
   // REST names the containing scope `in_scope`; an action's `scope_id` is the scope it opens.
   const scope = isRecord(raw) && typeof raw.in_scope === "string" ? raw.in_scope : ROOT;
-  return { message: normalizeMessage(raw), ns: 2, scope };
+  return { message: normalizeMessage(raw), scope };
 }
 
 // ---- helpers (operate on a draft) ----
@@ -311,9 +308,9 @@ function draft(state: TranscriptState): TranscriptState {
   };
 }
 
-/** A v2 id is unique only within its scope; v1 seq lives in its own namespace. */
-export function messageKey(ns: 1 | 2, scope: string, id: string): string {
-  return JSON.stringify([ns, scope, id]);
+/** A v2 id is unique only within its scope. */
+export function messageKey(scope: string, id: string): string {
+  return JSON.stringify([scope, id]);
 }
 
 /**
@@ -321,8 +318,8 @@ export function messageKey(ns: 1 | 2, scope: string, id: string): string {
  * the same in REST history and on the stream, which makes it a stable identity
  * across both sources.
  */
-function refKey(ns: 1 | 2, scope: string, artifactId: string, after: string | null): string {
-  return JSON.stringify([ns, scope, "artifact", artifactId, after]);
+function refKey(scope: string, artifactId: string, after: string | null): string {
+  return JSON.stringify([scope, "artifact", artifactId, after]);
 }
 
 function lastMessageKey(d: TranscriptState, scope: string): string | null {

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Item } from "./model";
 
 import { ROOT } from "./model";
-import { initialState, messageKey } from "./reducer";
+import { initialState, isUnsupportedProtocol, messageKey } from "./reducer";
 import { selectBlocks } from "./selectors";
 import { frame, frames, outline, playTurn, run } from "./testing";
 
@@ -21,7 +21,7 @@ const action = (id: string, extra: Record<string, unknown> = {}) => ({
 });
 
 function item(state: ReturnType<typeof initialState>, id: string, scope = ROOT): Item | undefined {
-  return state.items[messageKey(2, scope, id)];
+  return state.items[messageKey(scope, id)];
 }
 
 function content(state: ReturnType<typeof initialState>, id: string, scope = ROOT): string | undefined {
@@ -37,7 +37,7 @@ describe("streaming and supersession", () => {
       frame("streaming", assistant("a1", "ld")),
     ], "eof");
     expect(content(state, "a1")).toBe("Hello, world");
-    expect(state.order[ROOT].filter((key) => key === messageKey(2, ROOT, "a1"))).toHaveLength(1);
+    expect(state.order[ROOT].filter((key) => key === messageKey(ROOT, "a1"))).toHaveLength(1);
 
     state = run(state, ...frames(frame("final", assistant("a1", "Final text"))));
     expect(content(state, "a1")).toBe("Final text");
@@ -405,33 +405,22 @@ describe("history and replay", () => {
 });
 
 describe("protocol v1", () => {
-  it("maps legacy frames onto the same transcript, reducing its replay as history", () => {
+  it("is not rendered: the thread is marked unsupported and nothing after the announcement is reduced", () => {
     const state = run(
       initialState(),
       { mode: "resume", type: "stream-open" },
       ...frames(
         frame("protocol", { version: 1 }),
         frame("message", { at: "2026-03-11T10:05:00Z", body: "hi", kind: "user", seq: 1 }),
-        frame("message", { kind: "tool", name: "Check", seq: 2, status: "running" }),
-        frame("message", { attachments: [{ id: "c", type: "chart", data: [], layout: {} }], kind: "tool", name: "Check", seq: 2, status: "ok" }),
-        frame("message", { append: "Hel", kind: "bot", seq: 3 }),
-        frame("message", { append: "lo", kind: "bot", seq: 3 }),
-        frame("message", { done: true, kind: "bot", seq: 3 }),
+        // v1 payloads in v2 shape are still not read once the stream said v1.
+        frame("final", { content: "hello", id: "a1", type: "assistant" }),
         frame("done", {}),
       ),
+      { reason: "eof", type: "stream-end" },
     );
-    expect(state.historySource).toBe("replay");
-    expect(outline(selectBlocks(state))).toEqual(["user 1", { group: ["action 2"] }, "assistant 3", "turn-end completed"]);
-    expect(state.items[messageKey(1, ROOT, "3")]).toMatchObject({ content: "Hello" });
-    expect(state.artifacts.c?.type).toBe("chart");
-  });
-
-  it("fails a v1 turn on its fail frame", () => {
-    const state = run(
-      initialState(),
-      { mode: "turn", type: "stream-open" },
-      ...frames(frame("protocol", { version: 1 }), frame("fail", { message: "boom" })),
-    );
-    expect(state.phase).toBe("failed");
+    expect(isUnsupportedProtocol(state)).toBe(true);
+    expect(state.protocol).toBe(1);
+    expect(state.phase).toBe("idle");
+    expect(state.order).toEqual({});
   });
 });

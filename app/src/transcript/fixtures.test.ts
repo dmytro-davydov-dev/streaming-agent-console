@@ -58,7 +58,7 @@ describe("recorded fixtures", () => {
 
   it("markdown-torture ends with the final, not the accumulated deltas", () => {
     const state = replayAll("markdown-torture.sse");
-    const message = state.items[messageKey(2, ROOT, "a1")];
+    const message = state.items[messageKey(ROOT, "a1")];
     expect(message && "content" in message && message.content).toMatch(/^Here's the audit, tightened up:/);
   });
 
@@ -78,7 +78,7 @@ describe("recorded fixtures", () => {
   it("error-recovery continues past the first error and fails on the second", () => {
     const state = replayAll("error-recovery.sse");
     expect(state.phase).toBe("failed");
-    expect(state.items[messageKey(2, ROOT, "act-recompute")]).toMatchObject({ interrupted: true });
+    expect(state.items[messageKey(ROOT, "act-recompute")]).toMatchObject({ interrupted: true });
     expect(outline(selectBlocks(state)).filter((entry) => typeof entry === "string" && entry.startsWith("turn-end"))).toEqual([
       "turn-end completed",
       "turn-end failed",
@@ -88,14 +88,14 @@ describe("recorded fixtures", () => {
   it("interrupted-run leaves the running action interrupted, not failed", () => {
     const state = replayAll("interrupted-run.sse");
     expect(state.phase).toBe("interrupted");
-    const attr = state.items[messageKey(2, ROOT, "act-attr")];
+    const attr = state.items[messageKey(ROOT, "act-attr")];
     expect(attr).toMatchObject({ interrupted: true });
     expect(attr?.type === "action" && attr.action.hasSucceeded).toBeNull();
   });
 
   it("website-audit history keeps the later final of an action delivered twice in one page", () => {
     const state = replayAll("website-audit.sse");
-    expect(state.items[messageKey(2, ROOT, "act6")]).toMatchObject({
+    expect(state.items[messageKey(ROOT, "act6")]).toMatchObject({
       action: { hasSucceeded: false, title: "Loaded data" },
       interrupted: false,
     });

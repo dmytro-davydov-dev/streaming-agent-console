@@ -20,7 +20,7 @@ function render(state: TranscriptState, live = false): string {
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 
 describe("transcript rendering", () => {
-  it("marks every rendered message, nested ones included", () => {
+  it("renders a sub-agent's work inside the action that delegated to it", () => {
     // A sub-agent mid-run: its scope arrives first, the delegating action is still running.
     const state = run(
       initialState(),
@@ -35,18 +35,26 @@ describe("transcript rendering", () => {
       ),
     );
     const html = render(state, true);
-    // user, thinking, agent action, and inside it: thinking + action.
-    expect(count(html, 'data-qa="msg-v2"')).toBe(5);
+    const agent = html.indexOf("Audience specialist");
+    expect(html.indexOf("How did Q3 do?")).toBeLessThan(agent);
+    // The child scope arrived first but renders after — inside — its parent action.
+    expect(html.indexOf("Overlap first.")).toBeGreaterThan(agent);
+    expect(html.indexOf("Compute overlap")).toBeGreaterThan(agent);
     expect(html).toContain('role="group"');
-    expect(html).toContain("Compute overlap");
   });
 
   it("renders a recorded thread without losing any root message", () => {
     const state = replayAll("campaign-review.sse");
     const html = render(state);
-    const rootMessages = (state.order[""] ?? []).filter((key) => state.items[key]?.type !== "turn-end");
-    // Settled sub-agents start folded, so only root messages are on screen.
-    expect(count(html, 'data-qa="msg-v2"')).toBe(rootMessages.length);
+    const escape = (text: string) => renderToStaticMarkup(<>{text}</>);
+    const root = (state.order[""] ?? []).map((key) => state.items[key]);
+    const shown = root.flatMap((item) =>
+      item?.type === "user" ? [item.content] : item?.type === "action" ? [item.action.title] : [],
+    );
+    expect(shown.length).toBeGreaterThan(3);
+    for (const text of shown) {
+      expect(html).toContain(escape(text));
+    }
   });
 
   it("pads uneven table columns and degrades unknown artifacts in place", () => {

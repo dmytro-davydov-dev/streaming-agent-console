@@ -4,6 +4,13 @@ import type { CommandQuestion, FileAttachment, ProblemDetails } from "../api/typ
 export const ROOT = "";
 
 /**
+ * The only wire protocol this console renders. A stream announcing another
+ * (v1 legacy threads) leaves the thread unsupported: v1 and mixed v1/v2
+ * history are the "Two protocol versions" extension, which was not chosen.
+ */
+export const SUPPORTED_PROTOCOL = 2;
+
+/**
  * Wire messages after narrowing. Anything the decoder cannot vouch for becomes
  * `unsupported` so it can render as a local placeholder instead of breaking
  * the transcript.
@@ -42,7 +49,7 @@ export type ArtifactRecord =
   | { id: string; type: "file"; fileName: string; fileType: string | null; fileSize: number | null }
   | { id: string; type: "unsupported"; wireType: string };
 
-/** One message as the transcript holds it. Keyed by protocol + containing scope + wire id. */
+/** One message as the transcript holds it. Keyed by containing scope + wire id. */
 export type Item =
   | { type: "user"; key: string; scope: string; id: string; content: string; attachments: FileAttachment[] }
   | { type: "assistant" | "thinking"; key: string; scope: string; id: string; content: string; settled: boolean; epoch: number }
@@ -78,7 +85,7 @@ export type TranscriptState = {
   scopeParent: Record<string, string>;
   /** Latest delivery wins. */
   artifacts: Record<string, ArtifactRecord>;
-  /** Protocol announced by the current stream. Never inferred from thread metadata. */
+  /** Protocol announced by the current stream. Never inferred from thread metadata. Anything but `SUPPORTED_PROTOCOL` stops reduction. */
   protocol: number | null;
   phase: TurnPhase;
   endReason: EndReason | null;
@@ -96,11 +103,6 @@ export type TranscriptState = {
   sawComplete: boolean;
   /** Last live frame was an error frame: a stream ending right after it failed. */
   endedOnError: boolean;
-  /**
-   * Where settled history comes from. A v1 stream has no bookmark to separate
-   * replay from live, so its replay is reduced directly and REST paging is off.
-   */
-  historySource: "rest" | "replay";
   /** Monotonic counter for items with no wire id (artifact references, errors, markers). */
   serial: number;
 };
