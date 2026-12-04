@@ -114,7 +114,7 @@ export function App() {
         id="threads"
       >
         <header className="flex h-12 shrink-0 items-center border-b border-neutral-200 px-4 text-sm font-semibold">
-          DOJO Assistant
+          Assistant
         </header>
         <ThreadList onSelect={openThread} selectedId={threadId} />
       </aside>

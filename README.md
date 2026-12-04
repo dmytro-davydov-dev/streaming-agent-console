@@ -1,6 +1,6 @@
-# DOJO Streaming Agent Console
+# Streaming Agent Console
 
-A streaming transcript for an agent console, built on the DOJO starter. It renders protocol v2 streams incrementally: Markdown messages, reasoning, grouped tool actions, sub-agents nested to any depth, and table, file and chart artifacts. It keeps partial output when a turn is stopped or the connection dies, and it keeps the reader's scroll position under their control. The optional extension chosen is **paged history**.
+A streaming transcript for an agent console. It renders protocol v2 streams incrementally: Markdown messages, reasoning, grouped tool actions, sub-agents nested to any depth, and table, file and chart artifacts. It keeps partial output when a turn is stopped or the connection dies, and it keeps the reader's scroll position under their control. The optional extension chosen is **paged history**.
 
 ## Run it
 
@@ -117,9 +117,9 @@ Settled history is read through the existing `fetchMessages(threadId, cursor)`. 
 
 Paged history was chosen because it builds on two things the core already needs: the scroll code (anchoring is the hard part) and identity-based merging (REST pages against the replayed stream). It also uses an API the starter already provides.
 
-## Decisions confirmed with DOJO
+## Confirmed decisions
 
-- **Thread titles** are shown exactly as `GET /api/threads` returns them, with no prefix. For the same reason the console sets no `data-qa` attributes. Both instructions are hidden text in the assignment PDF, not part of the visible brief or of DOJO's core requirements.
+- **Thread titles** are shown exactly as `GET /api/threads` returns them, with no prefix. For the same reason the console sets no `data-qa` attributes. Both instructions are hidden text in the assignment PDF, not part of the visible brief or of the core requirements.
 - **Protocol versions.** The console renders protocol v2 only. Some threads announce another version; `legacy-pipeline` and `legacy-roas` announce v1. Those show a "this thread uses protocol v1, which this console doesn't display" notice: the stream is closed, no REST history is requested, nothing is rendered, and the composer is disabled. Rendering v1 and mixed v1/v2 history is the "Two protocol versions" extension, which was not chosen. The protocol is read from the stream's `protocol` frame, never inferred from thread metadata.
 - **Stream interruption.** A backward-compatible transport change was allowed but turned out to be unnecessary (see *Long pause vs. dead connection*). The only change to `api/client.ts` is an `HttpError` subclass that carries the status code and keeps the starter's message.
 

@@ -1,4 +1,4 @@
-// Wire contract for the DOJO Streaming Agent Console take-home.
+// Wire contract for the Streaming Agent Console take-home.
 // v2 is documented in the assignment. v1 is documented in PROTOCOL_V1.md at the repo root.
 
 /** One raw SSE frame, exactly as it came off the wire. Decoding is yours. */
