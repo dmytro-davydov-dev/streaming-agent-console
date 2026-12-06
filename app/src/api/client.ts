@@ -1,6 +1,10 @@
 import type { MessagesPage, StreamFrame, ThreadsPage } from "./types";
 
-const BASE = "/api";
+/**
+ * Relative `/api` by default (Vite's dev proxy). A deployed build sets
+ * `VITE_API_BASE=https://service.example.com` to talk to the service directly.
+ */
+const BASE = `${(import.meta.env.VITE_API_BASE ?? "").replace(/\/+$/, "")}/api`;
 
 /** A non-2xx response. Still an `Error` with the same message, so existing callers are unaffected. */
 export class HttpError extends Error {

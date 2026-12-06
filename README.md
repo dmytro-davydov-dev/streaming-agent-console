@@ -32,6 +32,15 @@ Other root commands:
 
 `server/`, `fixtures/` and the proxy's disconnect handling are as the starter shipped them. The only change to `app/vite.config.ts` is the optional `API_TARGET` override.
 
+## Deploy
+
+The frontend and the service are hosted separately. The service keeps thread state in memory and streams turns that run for minutes, so it needs a long-running process, not serverless functions.
+
+1. **Service on Render.** Create a Blueprint from this repo; `render.yaml` defines the web service (`server/`, `npm start`). Note its URL, e.g. `https://streaming-agent-console-api.onrender.com`. The free plan sleeps when idle and loses state on restart, which for this mock amounts to a reset.
+2. **Frontend on Vercel.** Import the repo (or run `npx vercel` from the root); `vercel.json` builds `app/` and serves `app/dist`. Set the environment variable `VITE_API_BASE` to the service URL (no `/api`, no trailing slash needed), then redeploy, since Vite bakes it in at build time.
+
+The browser calls the service directly (CORS is open). Proxying through a Vercel rewrite would cap stream length and could hide dropped sockets the transcript needs to see.
+
 ## Architecture
 
 ```text

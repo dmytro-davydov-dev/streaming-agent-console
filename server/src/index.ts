@@ -81,6 +81,18 @@ async function handle(
   const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
   const parts = url.pathname.split("/").filter(Boolean);
 
+  // CORS preflight, for a client served from another origin (e.g. a hosted frontend).
+  if (request.method === "OPTIONS") {
+    response.writeHead(204, {
+      "access-control-allow-headers": "content-type",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-origin": "*",
+      "access-control-max-age": "86400",
+    });
+    response.end();
+    return;
+  }
+
   if (parts[0] !== "api") {
     sendJson(response, 404, { title: "not found" });
     return;
