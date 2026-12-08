@@ -79,4 +79,33 @@ describe("turn lifecycle", () => {
     expect(firstResponse.statusCode).toBe(200);
     firstResponse.destroy();
   });
+
+  it("answers a recorded request left unanswered as soon as the thread is resumed", async () => {
+    const response = await fetch(`${baseUrl}/api/threads/seo-analysis/resume`);
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let received = "";
+    while (!received.includes("event: streaming") && !received.includes("event: thinking")) {
+      const next = await reader.read();
+      expect(next.done).toBe(false);
+      received += decoder.decode(next.value, { stream: true });
+    }
+    expect(received).toContain("bookmark");
+    await reader.cancel();
+
+    // The turn runs on server-side; a second turn now would collide with it.
+    const second = await fetch(`${baseUrl}/api/threads/seo-analysis/turns`, {
+      body: JSON.stringify({ text: "x" }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    });
+    expect(second.status).toBe(409);
+  });
+
+  it("does not start a turn on resume when the history already ends with an answer", async () => {
+    const response = await fetch(`${baseUrl}/api/threads/welcome/resume`);
+    const text = await response.text();
+    expect(text).toContain("event: complete");
+    expect(text).not.toContain("event: streaming");
+  });
 });

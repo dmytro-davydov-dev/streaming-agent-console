@@ -34,6 +34,12 @@ type ThreadState = {
   admission: symbol | null;
   generation: number;
   turnCounter: number;
+  /**
+   * The recording's history ends with a user request whose answer is the first
+   * queued turn. Nobody will type that request again, so the first resume
+   * starts the turn itself. Cleared by whichever turn starts first.
+   */
+  pendingRequest: boolean;
   v1Sequence: ReturnType<typeof createV1Sequence>;
 };
 
@@ -47,6 +53,7 @@ export function createMockServer(fixturesDir = defaultFixturesDir): Server {
       config,
       fixture,
       generation: 0,
+      pendingRequest: endsWithPendingRequest(fixture),
       queue: [...fixture.turns],
       settled: settledMessages(fixture.history),
       turnCounter: 0,
@@ -140,8 +147,14 @@ function resetThreads(threads: Map<string, ThreadState>): void {
     thread.queue = [...thread.fixture.turns];
     thread.settled = settledMessages(thread.fixture.history);
     thread.turnCounter = 0;
+    thread.pendingRequest = endsWithPendingRequest(thread.fixture);
     thread.v1Sequence = createV1Sequence();
   }
+}
+
+function endsWithPendingRequest(fixture: Fixture): boolean {
+  const last = settledMessages(fixture.history).filter(isMessage).at(-1);
+  return last?.type === "user" && fixture.turns.length > 0;
 }
 
 function listThreads(threads: Map<string, ThreadState>, url: URL, response: ServerResponse): void {
@@ -218,32 +231,7 @@ async function startTurn(thread: ThreadState, request: IncomingMessage, response
       timestamp: new Date().toISOString(),
       type: "user",
     });
-
-    const items = thread.queue.shift() ?? endOfFixtureTurn(thread.turnCounter);
-    const turn = new ActiveTurn();
-    thread.active = turn;
-    thread.admission = null;
-
-    const turnProtocol = turnProtocolOf(thread);
-    if (turnProtocol === 1) {
-      settledToV1(thread.settled.filter(isMessage), thread.v1Sequence);
-    }
-    void playTurn(
-      turn, items, turnProtocol, `${thread.config.id}:${thread.turnCounter}`, thread.fixture.mode, thread.v1Sequence,
-    ).catch((cause: unknown) => console.error(cause));
-    void turn.done.then(() => {
-      if (thread.generation !== generation || thread.active !== turn) {
-        return;
-      }
-      thread.active = null;
-      // History is what the turn emitted, not what the recording contained:
-      // unsettled streaming text is kept, and content the plan never reached
-      // after a stop is not resurrected. A `: kill` is the exception — the socket
-      // dies but playback runs on, so history holds frames no client received,
-      // which is what lets a resume tell the rest of the story.
-      thread.settled.push(...observedMessages(turn.emitted));
-      thread.config.updated_at = new Date().toISOString();
-    });
+    const { turn, turnProtocol } = beginTurn(thread);
 
     openSse(response, request);
     writeFrame(response, protocolFrame(turnProtocol));
@@ -255,7 +243,45 @@ async function startTurn(thread: ThreadState, request: IncomingMessage, response
   }
 }
 
+/** Starts the next queued turn (or the end-of-fixture reply) playing; the caller has settled the user message. */
+function beginTurn(thread: ThreadState): { turn: ActiveTurn; turnProtocol: 1 | 2 } {
+  const generation = thread.generation;
+  thread.pendingRequest = false;
+  const items = thread.queue.shift() ?? endOfFixtureTurn(thread.turnCounter);
+  const turn = new ActiveTurn();
+  thread.active = turn;
+  thread.admission = null;
+
+  const turnProtocol = turnProtocolOf(thread);
+  if (turnProtocol === 1) {
+    settledToV1(thread.settled.filter(isMessage), thread.v1Sequence);
+  }
+  void playTurn(
+    turn, items, turnProtocol, `${thread.config.id}:${thread.turnCounter}`, thread.fixture.mode, thread.v1Sequence,
+  ).catch((cause: unknown) => console.error(cause));
+  void turn.done.then(() => {
+    if (thread.generation !== generation || thread.active !== turn) {
+      return;
+    }
+    thread.active = null;
+    // History is what the turn emitted, not what the recording contained:
+    // unsettled streaming text is kept, and content the plan never reached
+    // after a stop is not resurrected. A `: kill` is the exception — the socket
+    // dies but playback runs on, so history holds frames no client received,
+    // which is what lets a resume tell the rest of the story.
+    thread.settled.push(...observedMessages(turn.emitted));
+    thread.config.updated_at = new Date().toISOString();
+  });
+  return { turn, turnProtocol };
+}
+
 function resume(thread: ThreadState, request: IncomingMessage, response: ServerResponse): void {
+  // A recorded request with no answer yet: answer it now, and stream it as this resume's live tail.
+  if (thread.pendingRequest && !thread.active && !thread.admission) {
+    thread.turnCounter += 1;
+    beginTurn(thread);
+  }
+
   openSse(response, request);
   writeFrame(response, protocolFrame(thread.config.protocol));
 
