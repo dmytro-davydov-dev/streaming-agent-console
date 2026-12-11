@@ -1,6 +1,25 @@
 # Streaming Agent Console
 
-A streaming transcript for an agent console. It renders protocol v2 streams incrementally: Markdown messages, reasoning, grouped tool actions, sub-agents nested to any depth, and table, file and chart artifacts. It keeps partial output when a turn is stopped or the connection dies, and it keeps the reader's scroll position under their control. The optional extension chosen is **paged history**.
+A web console for watching an AI agent work, live. You pick a conversation thread, send a message, and the agent's reply streams in as it happens: its reasoning, the tools it calls, the sub-agents it delegates to, and the tables, files and charts it produces. The console turns that stream of server-sent events into a readable transcript while it is still arriving.
+
+![Streaming Agent Console](docs/media/screenshot.png)
+
+<video src="docs/media/demo.webm" controls muted width="100%"></video>
+
+*Screencast: [`docs/media/demo.webm`](docs/media/demo.webm).*
+
+Download a [demo screencast](docs/media/demo.webm?raw=true) or see the deployed app: https://streaming-agent-console.vercel.app/
+
+What it does:
+
+- **Renders the stream incrementally.** Assistant text appears token by token as Markdown. Reasoning shows as a collapsible "Thinking…" line. Tool calls are grouped into compact rows with a status, a result summary and a duration, and each row expands to show its input and output.
+- **Nests sub-agents to any depth.** When an agent hands work to another agent, that agent's own messages and tool calls render inside the action that started it, indented one level per agent, even if its events arrive out of order.
+- **Shows artifacts in place.** Tables, files and charts appear where the agent produced them. If the agent re-delivers an artifact, every place it is shown updates.
+- **Survives interruptions.** Stop keeps everything received so far and cancels the turn on the service. A dropped connection, or one that silently stops sending keep-alives, ends the turn as *interrupted* without losing partial output, and Reconnect resumes the thread.
+- **Leaves scrolling to the reader.** The view follows new output only while the reader is at the bottom. Scrolling up stops it, and "Jump to latest" brings it back.
+- **Loads history on demand.** Older messages load page by page as the reader scrolls up, and the row being read stays still while each page is inserted.
+
+The repository includes a mock agent service that replays 16 recorded threads (from a short welcome to long multi-agent audits, slow thinking, errors and dead connections), so the console can be run and tried without a real backend.
 
 ## Run it
 
